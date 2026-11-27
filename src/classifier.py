@@ -1,6 +1,6 @@
-"""Dog and cat classifier from the image-classifier lesson screenshots.
+"""Dog and cat classifier from the lesson text.
 
-Photos are resized to the fixed size of 200x200 before training.
+The saved photo tuple is 200x200. The pasted network uses 224x224.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ DATASET_URL = "https://storage.googleapis.com/datascience-materials/dogs-vs-cats
 ZIP_PATH = RAW_DIR / "dogs-vs-cats.zip"
 EXTRACT_DIR = RAW_DIR / "extracted"
 
-IMAGE_SIZE = (200, 200)
+IMAGE_SIZE = (224, 224)
 PHOTO_SIZE = (200, 200)
 SPLIT_SEED = 42
 TEST_FRACTION = 0.2
@@ -195,7 +195,7 @@ def build_model():
     from tensorflow.keras.models import Sequential
 
     model = Sequential()
-    model.add(Conv2D(input_shape=(200, 200, 3), filters=64, kernel_size=(3, 3), padding="same", activation="relu"))
+    model.add(Conv2D(input_shape=(224, 224, 3), filters=64, kernel_size=(3, 3), padding="same", activation="relu"))
     model.add(Conv2D(filters=64, kernel_size=(3, 3), padding="same", activation="relu"))
     model.add(MaxPool2D(pool_size=(2, 2), strides=(2, 2)))
     model.add(Conv2D(filters=128, kernel_size=(3, 3), padding="same", activation="relu"))
@@ -231,17 +231,27 @@ def train(model, trdata, tsdata):
 
     ModelCheckpoint and EarlyStopping are passed to fit_generator.
     The checkpoint stores the model in the models folder.
+    The step counts are the solution sample's, so the call does not walk every photo.
     """
     from tensorflow.keras.callbacks import EarlyStopping, ModelCheckpoint
 
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    checkpoint = ModelCheckpoint(filepath=str(MODEL_PATH), save_best_only=True)
-    early = EarlyStopping()
+    checkpoint = ModelCheckpoint(
+        filepath=str(MODEL_PATH),
+        monitor="val_accuracy",
+        verbose=1,
+        save_best_only=True,
+        mode="auto",
+    )
+    early = EarlyStopping(monitor="val_accuracy", patience=20, verbose=1, mode="auto")
     if not hasattr(model, "fit_generator"):
         model.fit_generator = model.fit
     return model.fit_generator(
         trdata,
+        steps_per_epoch=100,
         validation_data=tsdata,
+        validation_steps=10,
+        epochs=1,
         callbacks=[checkpoint, early],
     )
 
@@ -257,7 +267,7 @@ def load_best_model():
 def predict_test(model, tsdata) -> dict:
     """Use the test set to make predictions."""
     tsdata.reset()
-    probabilities = model.predict(tsdata, verbose=1)
+    probabilities = model.predict(tsdata, steps=10, verbose=1)
     class_indices = {index: name for name, index in tsdata.class_indices.items()}
     predicted_index = np.argmax(probabilities, axis=1)
     names = [class_indices[int(index)] for index in predicted_index]
