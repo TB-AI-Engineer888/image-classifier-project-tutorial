@@ -1,0 +1,7 @@
+test loss: 0.6939
+test accuracy: 0.5000
+class indices: {'dog': 0, 'cat': 1}
+predictions scored: 5000
+epochs: 1
+steps per epoch: 20
+validation steps during training: 5

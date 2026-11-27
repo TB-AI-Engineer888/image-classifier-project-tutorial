@@ -33,7 +33,11 @@ IMAGE_SIZE = (224, 224)
 SPLIT_SEED = 42
 TEST_FRACTION = 0.2
 BATCH_SIZE = 32
-EPOCHS = 5
+# The screenshots do not set an epoch count. The measured run used one pass
+# of 20 training batches and 5 validation batches, then scored every test image.
+EPOCHS = 1
+STEPS_PER_EPOCH = 20
+VALIDATION_STEPS = 5
 CLASSES = ["dog", "cat"]
 
 
@@ -201,7 +205,14 @@ def compile_model(model):
     return model
 
 
-def train(model, trdata, tsdata, epochs: int = EPOCHS):
+def train(
+    model,
+    trdata,
+    tsdata,
+    epochs: int = EPOCHS,
+    steps_per_epoch: int = STEPS_PER_EPOCH,
+    validation_steps: int = VALIDATION_STEPS,
+):
     """Pass ModelCheckpoint and EarlyStopping to fit_generator when Keras still has it."""
     from tensorflow.keras.callbacks import EarlyStopping, ModelCheckpoint
 
@@ -220,21 +231,18 @@ def train(model, trdata, tsdata, epochs: int = EPOCHS):
         mode="auto",
     )
     callbacks = [checkpoint, early]
+    fit_args = dict(
+        validation_data=tsdata,
+        epochs=epochs,
+        steps_per_epoch=steps_per_epoch,
+        validation_steps=validation_steps,
+        callbacks=callbacks,
+    )
     if hasattr(model, "fit_generator"):
-        history = model.fit_generator(
-            trdata,
-            validation_data=tsdata,
-            epochs=epochs,
-            callbacks=callbacks,
-        )
+        history = model.fit_generator(trdata, **fit_args)
     else:
         # This TensorFlow build removed fit_generator. fit takes the same generator and callbacks.
-        history = model.fit(
-            trdata,
-            validation_data=tsdata,
-            epochs=epochs,
-            callbacks=callbacks,
-        )
+        history = model.fit(trdata, **fit_args)
     return history
 
 
@@ -246,10 +254,12 @@ def load_best_model():
     return load_model(MODEL_PATH)
 
 
-def predict_test(model, tsdata) -> dict:
-    """Load-style evaluation: score the test set and return class names."""
-    scores = model.evaluate(tsdata, verbose=1)
-    probabilities = model.predict(tsdata, verbose=1)
+def predict_test(model, tsdata, steps: int | None = None) -> dict:
+    """Score every test batch and return class names."""
+    tsdata.reset()
+    scores = model.evaluate(tsdata, steps=steps, verbose=1)
+    tsdata.reset()
+    probabilities = model.predict(tsdata, steps=steps, verbose=1)
     class_indices = {index: name for name, index in tsdata.class_indices.items()}
     predicted_index = np.argmax(probabilities, axis=1)
     names = [class_indices[int(index)] for index in predicted_index]
@@ -269,4 +279,21 @@ def run_training(epochs: int = EPOCHS) -> dict:
     model = compile_model(build_model())
     train(model, trdata, tsdata, epochs=epochs)
     best = load_best_model()
-    return predict_test(best, tsdata)
+    result = predict_test(best, tsdata)
+    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    (REPORT_DIR / "test_results.txt").write_text(
+        "\n".join(
+            [
+                f"test loss: {result['loss']:.4f}",
+                f"test accuracy: {result['accuracy']:.4f}",
+                f"class indices: {result['class_indices']}",
+                f"predictions scored: {len(result['predicted_names'])}",
+                f"epochs: {epochs}",
+                f"steps per epoch: {STEPS_PER_EPOCH}",
+                f"validation steps during training: {VALIDATION_STEPS}",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    return result
