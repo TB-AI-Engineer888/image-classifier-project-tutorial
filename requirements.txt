@@ -1,0 +1,5 @@
+tensorflow>=2.16
+matplotlib>=3.7
+numpy>=1.24
+pillow>=10
+requests>=2.27
