@@ -2,8 +2,10 @@ __pycache__/
 *.py[cod]
 .env
 .venv
-data/raw/
-data/processed/
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
 models/*.keras
 models/*.h5
 *.zip

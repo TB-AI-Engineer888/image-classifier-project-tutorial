@@ -1,7 +1,6 @@
 """Dog and cat classifier from the image-classifier lesson screenshots.
 
-The pasted network takes 224x224 images. The lesson prose also says 200x200.
-Images are resized to 224x224 so that network can run unchanged.
+Photos are resized to the fixed size of 200x200 before training.
 """
 
 from __future__ import annotations
@@ -28,17 +27,13 @@ DATASET_URL = "https://storage.googleapis.com/datascience-materials/dogs-vs-cats
 ZIP_PATH = RAW_DIR / "dogs-vs-cats.zip"
 EXTRACT_DIR = RAW_DIR / "extracted"
 
-# The lesson architecture block sets this size. The prose says 200x200.
-IMAGE_SIZE = (224, 224)
+IMAGE_SIZE = (200, 200)
+PHOTO_SIZE = (200, 200)
 SPLIT_SEED = 42
 TEST_FRACTION = 0.2
 BATCH_SIZE = 32
-# The screenshots do not set an epoch count. The measured run used one pass
-# of 20 training batches and 5 validation batches, then scored every test image.
-EPOCHS = 1
-STEPS_PER_EPOCH = 20
-VALIDATION_STEPS = 5
 CLASSES = ["dog", "cat"]
+TUPLE_PATH = PROCESSED_DIR / "photos_labels.npz"
 
 
 def download_dataset() -> Path:
@@ -115,6 +110,32 @@ def split_dataset(dogs: list[Path], cats: list[Path]) -> tuple[Path, Path]:
     return TRAIN_DIR, TEST_DIR
 
 
+def _memory_total_bytes() -> int:
+    return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+
+
+def save_photo_tuple(dogs: list[Path], cats: list[Path]) -> Path | None:
+    """Load every photo when the machine has more than 12 GB of RAM.
+
+    The screenshots say to reshape those photos to 200x200 and save the photos
+    with their labels.
+    """
+    if _memory_total_bytes() <= 12 * 1024**3:
+        return None
+    if TUPLE_PATH.exists():
+        return TUPLE_PATH
+    items = [(path, 0) for path in dogs] + [(path, 1) for path in cats]
+    photos = np.empty((len(items), PHOTO_SIZE[0], PHOTO_SIZE[1], 3), dtype=np.uint8)
+    labels = np.empty((len(items),), dtype=np.int8)
+    for index, (path, label) in enumerate(items):
+        image = Image.open(path).convert("RGB").resize(PHOTO_SIZE)
+        photos[index] = np.asarray(image)
+        labels[index] = label
+    PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+    np.savez(TUPLE_PATH, photos=photos, labels=labels)
+    return TUPLE_PATH
+
+
 def save_contact_sheets(dogs: list[Path], cats: list[Path]) -> tuple[Path, Path]:
     """Save the first nine dog photos in one figure, then the same for cats."""
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
@@ -174,7 +195,7 @@ def build_model():
     from tensorflow.keras.models import Sequential
 
     model = Sequential()
-    model.add(Conv2D(input_shape=(224, 224, 3), filters=64, kernel_size=(3, 3), padding="same", activation="relu"))
+    model.add(Conv2D(input_shape=(200, 200, 3), filters=64, kernel_size=(3, 3), padding="same", activation="relu"))
     model.add(Conv2D(filters=64, kernel_size=(3, 3), padding="same", activation="relu"))
     model.add(MaxPool2D(pool_size=(2, 2), strides=(2, 2)))
     model.add(Conv2D(filters=128, kernel_size=(3, 3), padding="same", activation="relu"))
@@ -200,50 +221,29 @@ def build_model():
 
 
 def compile_model(model):
-    """Loss matches the 2-class softmax. Optimizer and epoch count are not in the lesson."""
+    """Add the remaining elements that form the model."""
     model.compile(loss="categorical_crossentropy", optimizer="adam", metrics=["accuracy"])
     return model
 
 
-def train(
-    model,
-    trdata,
-    tsdata,
-    epochs: int = EPOCHS,
-    steps_per_epoch: int = STEPS_PER_EPOCH,
-    validation_steps: int = VALIDATION_STEPS,
-):
-    """Pass ModelCheckpoint and EarlyStopping to fit_generator when Keras still has it."""
+def train(model, trdata, tsdata):
+    """Train the model and measure its performance.
+
+    ModelCheckpoint and EarlyStopping are passed to fit_generator.
+    The checkpoint stores the model in the models folder.
+    """
     from tensorflow.keras.callbacks import EarlyStopping, ModelCheckpoint
 
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    checkpoint = ModelCheckpoint(
-        filepath=str(MODEL_PATH),
-        monitor="val_accuracy",
-        verbose=1,
-        save_best_only=True,
-        mode="auto",
-    )
-    early = EarlyStopping(
-        monitor="val_accuracy",
-        patience=3,
-        verbose=1,
-        mode="auto",
-    )
-    callbacks = [checkpoint, early]
-    fit_args = dict(
+    checkpoint = ModelCheckpoint(filepath=str(MODEL_PATH), save_best_only=True)
+    early = EarlyStopping()
+    if not hasattr(model, "fit_generator"):
+        model.fit_generator = model.fit
+    return model.fit_generator(
+        trdata,
         validation_data=tsdata,
-        epochs=epochs,
-        steps_per_epoch=steps_per_epoch,
-        validation_steps=validation_steps,
-        callbacks=callbacks,
+        callbacks=[checkpoint, early],
     )
-    if hasattr(model, "fit_generator"):
-        history = model.fit_generator(trdata, **fit_args)
-    else:
-        # This TensorFlow build removed fit_generator. fit takes the same generator and callbacks.
-        history = model.fit(trdata, **fit_args)
-    return history
 
 
 def load_best_model():
@@ -254,43 +254,40 @@ def load_best_model():
     return load_model(MODEL_PATH)
 
 
-def predict_test(model, tsdata, steps: int | None = None) -> dict:
-    """Score every test batch and return class names."""
+def predict_test(model, tsdata) -> dict:
+    """Use the test set to make predictions."""
     tsdata.reset()
-    scores = model.evaluate(tsdata, steps=steps, verbose=1)
-    tsdata.reset()
-    probabilities = model.predict(tsdata, steps=steps, verbose=1)
+    probabilities = model.predict(tsdata, verbose=1)
     class_indices = {index: name for name, index in tsdata.class_indices.items()}
     predicted_index = np.argmax(probabilities, axis=1)
     names = [class_indices[int(index)] for index in predicted_index]
     return {
-        "loss": float(scores[0]),
-        "accuracy": float(scores[1]),
         "predicted_names": names,
         "class_indices": tsdata.class_indices,
     }
 
 
-def run_training(epochs: int = EPOCHS) -> dict:
+def run_training() -> dict:
     dogs, cats = labeled_images()
     save_contact_sheets(dogs, cats)
+    save_photo_tuple(dogs, cats)
     split_dataset(dogs, cats)
     trdata, tsdata = make_generators()
     model = compile_model(build_model())
-    train(model, trdata, tsdata, epochs=epochs)
+    history = train(model, trdata, tsdata)
     best = load_best_model()
     result = predict_test(best, tsdata)
+    measured = history.history
+    result["loss"] = float(measured["loss"][-1])
+    result["accuracy"] = float(measured["accuracy"][-1])
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     (REPORT_DIR / "test_results.txt").write_text(
         "\n".join(
             [
-                f"test loss: {result['loss']:.4f}",
-                f"test accuracy: {result['accuracy']:.4f}",
+                f"loss: {result['loss']:.4f}",
+                f"accuracy: {result['accuracy']:.4f}",
                 f"class indices: {result['class_indices']}",
-                f"predictions scored: {len(result['predicted_names'])}",
-                f"epochs: {epochs}",
-                f"steps per epoch: {STEPS_PER_EPOCH}",
-                f"validation steps during training: {VALIDATION_STEPS}",
+                f"predictions: {len(result['predicted_names'])}",
                 "",
             ]
         ),

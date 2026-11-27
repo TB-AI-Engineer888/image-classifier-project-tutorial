@@ -1,0 +1,20 @@
+{
+  "title": {
+    "en": "Image classifier project",
+    "es": "Proyecto de clasificador de imagenes"
+  },
+  "description": {
+    "us": "Dog and cat image classifier using the pasted convolutional network.",
+    "es": "Clasificador de imagenes de perros y gatos con la red convolucional del proyecto."
+  },
+  "repository": "https://github.com/TB-AI-Engineer888/image-classifier-project-tutorial",
+  "preview": "https://github.com/4GeeksAcademy/machine-learning-python-template/blob/main/preview.jpg?raw=true",
+  "projectType": "project",
+  "difficulty": "beginner",
+  "technologies": [
+    "Python",
+    "Machine-Learning",
+    "Datascience",
+    "ai-engineering"
+  ]
+}
